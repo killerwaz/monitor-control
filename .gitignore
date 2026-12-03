@@ -1,0 +1,7 @@
+# Per-machine files the app creates next to brightness.ahk
+settings.ini
+monitor-settings-original.json
+*.bak
+
+# Test output
+tests/*.png
