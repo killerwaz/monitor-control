@@ -1,0 +1,9 @@
+# Local preferences, calibration profiles and backups
+settings.ini
+monitor-profile.ini
+monitor-settings-original.json
+calibration-backups/
+*.bak
+
+# Test output
+tests/*.png
