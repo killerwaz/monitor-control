@@ -23,12 +23,16 @@ The installer copies the app to `%ProgramFiles%\BrightnessHotkeys`, creates Desk
 | --- | --- |
 | Raise or lower brightness | `Ctrl+Alt+Up` or `Ctrl+Alt+Down` |
 | Switch between Night and Day | `Ctrl+Alt+B` |
+| Turn the screen off | `Ctrl+Alt+P`, or the red **Turn screen off** bar in the window |
+| Turn the screen back on | Any key or mouse movement |
 | Open or close the control window | `Ctrl+Alt+C` or click the tray icon |
 | Adjust a slider | Drag, scroll over it, or press and hold an arrow |
 | Inspect the display for tint | Choose a grey, white, or black test screen |
 | Dismiss a test screen or close the window | `Esc` |
 
 Brightness starts with a 5% step, a 30% Night preset and a 70% Day preset. Change those values in **Settings**, then click **Save**. The **Start with Windows** switch also takes effect when you save.
+
+Turning the screen off uses Windows’ own display-off signal, so it affects every display and the PC keeps running. After clicking the bar, let go of the mouse: the screen turns off once there has been no input for a second.
 
 With several displays connected, brightness and contrast adjustments go to all displays that accept the command. The window reads the first physical monitor. RGB adjustments, **Factory 6500K**, and **Original** target that display.
 
@@ -46,6 +50,7 @@ The [calibration patterns](tools/calibration-patterns.html) open in a browser. P
 
 - **The monitor does not respond.** Enable DDC/CI in its on-screen menu. Run `.\tools\ddc.ps1 get` in the project folder to see which settings the monitor reports.
 - **RGB changes have no effect.** Some picture modes lock the gain controls. Select a writable colour mode on the monitor, then record it in the local profile if you want the app to select it automatically.
+- **The screen comes straight back on after turning it off.** Any input wakes it, including a small mouse movement. Let go of the mouse and try again.
 - **The built-in laptop display does not appear.** Use Windows’ built-in brightness controls for that panel.
 
 To uninstall, run `.\uninstall.ps1` from the project folder. If you chose a custom installation folder, pass the same `-InstallDir`. Uninstalling removes that folder, including its local settings, profile and original backup. Copy any files you want to keep before uninstalling.

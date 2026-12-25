@@ -69,6 +69,12 @@ cc := Ctr(L1["track16"]), Eq("HitTest track16", HitTest(L1, cc[1], cc[2]), "trac
 Eq("HitTest track16 slack", HitTest(L1, cc[1], L1["track16"].y - 6), "track16")
 Eq("HitTest panel caption", HitTest(L1, L1["pnlColour"].x + 20, L1["pnlColour"].y + 8), "")
 cc := Ctr(L15["btnSave"]), Eq("HitTest scaled btnSave", HitTest(L15, cc[1], cc[2]), "btnSave")
+; Turn screen off: a bar across the top, as wide as the panels, clickable everywhere (also on its labels)
+cc := Ctr(L15["btnScreenOff"]), Eq("HitTest btnScreenOff", HitTest(L15, cc[1], cc[2]), "btnScreenOff")
+Check("Screen off bar above the Picture panel", L1["btnScreenOff"].y + L1["btnScreenOff"].h < L1["pnlPicture"].y)
+Eq("Screen off bar as wide as the panels", L1["btnScreenOff"].x " " L1["btnScreenOff"].w, L1["pnlPicture"].x " " L1["pnlPicture"].w)
+for lbl in ["tScreenIcon", "tScreenOff", "tScreenKey"]
+    cc := Ctr(L15[lbl]), Eq("Click on " lbl, HitTest(L15, cc[1], cc[2]), "btnScreenOff")
 ; Small fixes: arrows get the same vertical click margin as tracks; the knob never covers an arrow
 cc := Ctr(L15["nudgeL10"]), Eq("HitTest nudge slack", HitTest(L15, cc[1], L15["nudgeL10"].y - 9), "nudgeL10")
 KnobClear(L) {
@@ -137,6 +143,32 @@ ColourProfileChecks() {
 }
 ColourProfileChecks()
 
+; Screen-off hotkey: any key wakes the screen, so on a dark screen Ctrl wakes it before P arrives.
+; A press while it's off, or just after it woke, must not switch it off again.
+Eq("IsWakePress screen on for a while", IsWakePress(true, 60000), false)
+Eq("IsWakePress screen off", IsWakePress(false, 60000), true)
+Eq("IsWakePress just woke", IsWakePress(true, 200), true)
+; Windows' screen on/off messages (POWERBROADCAST_SETTING: GUID, length, 0 off / 1 on / 2 dimmed).
+ScreenMsg(state, guid1 := 0x6FE69556) {
+    pbs := Buffer(24, 0)
+    NumPut("UInt", guid1, pbs), NumPut("UInt", 4, "UInt", state, pbs, 16)
+    PowerBroadcast(0x8013, pbs.Ptr, 0x218, 0)
+}
+ScreenChecks() {
+    ScreenMsg(1), Eq("Screen on at start isn't a wake-up", gWokeAt, 0)
+    ScreenMsg(0), Eq("Screen off noticed", gScreenOn, false)
+    ScreenMsg(1, 0x12345678), Eq("Other power messages ignored", gScreenOn, false)
+    ScreenMsg(1), Eq("Screen on noticed", gScreenOn, true)
+    Check("Wake-up time noted", A_TickCount - gWokeAt < 1000)
+    woke := gWokeAt
+    Sleep 30
+    ScreenMsg(2), ScreenMsg(1), Eq("Dimming isn't a wake-up", gWokeAt, woke)
+}
+ScreenChecks()
+; Last line of the tray tip: if the tip is too long, Windows cuts this off.
+UpdateTrayTip()
+Eq("Tray tip shows the power hotkey", SubStr(A_IconTip, -25), "Ctrl+Alt+P: screen on/off")
+
 ; ---------- Task 3: renderer ----------
 BmpInfo(hbm, x := -1, y := -1) {
     DllCall("gdiplus\GdipCreateBitmapFromHBITMAP", "Ptr", hbm, "Ptr", 0, "Ptr*", &bmp := 0)
@@ -185,6 +217,7 @@ PixEq("Render_seg off active", HB, L15["segOff"].x + 6, L15["segOff"].y + 6, THE
 ST["hover"] := "btnUndo"
 HB2 := RenderUI(L15, ST)
 PixEq("Render_hover outline button", HB2, L15["btnUndo"].x + 6, L15["btnUndo"].y + 6, Shade(THEME["btn"], 12))
+PixEq("Render_screen off bar red", HB2, AtPct(L15["btnScreenOff"], 60), MidY(L15["btnScreenOff"]), THEME["red"])
 PixEq("Render_no hover neighbour", HB2, L15["btnFactory"].x + 6, L15["btnFactory"].y + 6, THEME["panel"])
 DllCall("DeleteObject", "Ptr", HB2), ST["hover"] := ""
 DllCall("DeleteObject", "Ptr", HB)

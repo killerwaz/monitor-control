@@ -11,6 +11,7 @@ $^!Up::   ChangeBrightness("up")
 $^!Down:: ChangeBrightness("down")
 $^!b::    ChangeBrightness("toggle")
 $^!c::    ToggleWindow()
+$^!p::    ToggleScreen("p")           ; new key? change it in both places
 ; ============================
 
 POPUP_MS      := 1000
@@ -23,6 +24,7 @@ global NIGHT := ReadSetting("Night", 30), DAY := ReadSetting("Day", 70), STEP :=
 global gProfile := ReadColourProfile(PROFILE_FILE)
 
 global gLevel := -1, gLastTick := 0
+global gScreenOn := true, gWokeAt := 0   ; kept up to date by PowerBroadcast
 global gPopup := 0, gText := 0, gBar := 0, gAlpha := 0, gPopBase := [0, 0, 0, 0]
 global gWin := 0, gTest := 0, gEdNight := 0, gEdDay := 0, gEdStep := 0, gCanvas := 0, gL := 0
 global gVals := Map(), gOpenVals := Map(), gPending := Map(), gTouched := Map()
@@ -30,7 +32,7 @@ TRACK_CODES := [0x10, 0x12, 0x16, 0x18, 0x1A]
 ; Window colours as 0xAARRGGBB for GDI+.
 THEME := Map("win", 0xFF1C1C1C, "panel", 0xFF282828, "border", 0xFF323232, "track", 0xFF4A4A4A
     , "accent", 0xFF4FC3F7, "red", 0xFFEF6B6B, "green", 0xFF6BD88A, "blue", 0xFF5AA8FF
-    , "btn", 0xFF3A3A3A, "outline", 0xFF444444, "text", 0xFFE6E6E6, "dim", 0xFFA8A8A8, "onAccent", 0xFF0D2430)
+    , "btn", 0xFF3A3A3A, "outline", 0xFF444444, "text", 0xFFE6E6E6, "dim", 0xFFA8A8A8, "onAccent", 0xFF0D2430, "onRed", 0xFF2A1010)
 ; What the drawn window shows (see RenderUI). gVals is shared, so value changes show up on the next Redraw.
 global gRepeat := [0, 0]            ; code and direction of the ◀ ▶ being held
 global gLastXY := [0, 0]            ; last mouse position over the drawing (client pixels)
@@ -49,6 +51,7 @@ Startup() {
     if FileExist(A_WinDir "\System32\dccw.exe")
         TraySetIcon(A_WinDir "\System32\dccw.exe")
     UpdateTrayTip()
+    WatchScreen()
     A_TrayMenu.Insert("1&", "Open Monitor Control", (*) => OpenWindow())
     A_TrayMenu.Insert("2&")
     A_TrayMenu.Default := "Open Monitor Control"
@@ -70,8 +73,12 @@ FmtVal(v) => v < 0 ? "–" : String(v)
 ; Everything the window draws or clicks, in real pixels (S = A_ScreenDPI / 96).
 ; Ids starting with "t" are text labels; HitTest ignores them and the panels.
 Layout(S) {
-    L := Map()
-    R(id, x, y, w, h) => L[id] := {x: Round(x * S), y: Round(y * S), w: Round(w * S), h: Round(h * S)}
+    L := Map(), y0 := 0
+    R(id, x, y, w, h) => L[id] := {x: Round(x * S), y: Round((y0 + y) * S), w: Round(w * S), h: Round(h * S)}
+    ; Turn screen off: a bar across the top.
+    R("btnScreenOff", 10, 10, 380, 36)
+    R("tScreenIcon", 20, 10, 24, 36), R("tScreenOff", 50, 10, 200, 36), R("tScreenKey", 250, 10, 126, 36)
+    y0 := 44                            ; everything below is measured from under the bar
     ; Picture panel: Brightness, then Contrast directly below.
     R("pnlPicture", 10, 10, 380, 180)
     R("tPicture", 24, 20, 200, 16)
@@ -105,7 +112,7 @@ Layout(S) {
     R("tStep", 248, 464, 36, 26), R("edStep", 286, 464, 46, 26), R("tPct3", 334, 464, 16, 26)
     R("switchStart", 24, 500, 180, 28)
     R("btnSave", 296, 500, 80, 28)
-    L["winW"] := Round(400 * S), L["winH"] := Round(552 * S), L["S"] := S
+    L["winW"] := Round(400 * S), L["winH"] := Round((y0 + 552) * S), L["S"] := S
     return L
 }
 
@@ -166,6 +173,12 @@ RenderUI(L, st) {
     ; Hover lightens, press darkens.
     State(id, c) => st["pressed"] = id ? Shade(c, -12) : st["hover"] = id ? Shade(c, 12) : c
     Txt(id, text, size, colour := THEME["text"], bold := false, align := 0) => DrawTextIn(g, L[id], text, size * S, colour, bold, align)
+
+    ; Turn screen off: the only red button, so it stands out
+    r := L["btnScreenOff"], FillRound(g, State("btnScreenOff", THEME["red"]), r.x, r.y, r.w, r.h, 6 * S)
+    DrawTextIn(g, L["tScreenIcon"], Chr(0xE7E8), 16 * S, THEME["onRed"], false, 1, "Segoe MDL2 Assets")   ; power symbol
+    Txt("tScreenOff", "Turn screen off", 14, THEME["onRed"], true)
+    Txt("tScreenKey", "Ctrl+Alt+P", 12, THEME["onRed"], false, 2)
 
     ; Panels and captions
     for id in ["pnlPicture", "pnlColour", "pnlSettings"] {
@@ -307,11 +320,11 @@ FillPoly(g, argb, pts) {
 }
 
 ; align: 0 left, 1 centre, 2 right; always vertically centred, one line.
-DrawTextIn(g, r, text, sizePx, argb, bold, align) {
+DrawTextIn(g, r, text, sizePx, argb, bold, align, family := "Segoe UI") {
     static fonts := Map(), formats := Map()
-    key := Round(sizePx * 10) "|" bold
+    key := Round(sizePx * 10) "|" bold "|" family
     if !fonts.Has(key) {
-        DllCall("gdiplus\GdipCreateFontFamilyFromName", "WStr", bold ? "Segoe UI Semibold" : "Segoe UI", "Ptr", 0, "Ptr*", &fam := 0)
+        DllCall("gdiplus\GdipCreateFontFamilyFromName", "WStr", family (bold ? " Semibold" : ""), "Ptr", 0, "Ptr*", &fam := 0)
         DllCall("gdiplus\GdipCreateFont", "Ptr", fam, "Float", sizePx, "Int", 0, "Int", 2, "Ptr*", &font := 0)
         DllCall("gdiplus\GdipDeleteFontFamily", "Ptr", fam)   ; the font keeps what it needs
         fonts[key] := font
@@ -358,7 +371,7 @@ WriteSettings() {
 }
 
 UpdateTrayTip() {
-    A_IconTip := "Monitor Control (Ctrl+Alt+C)`nCtrl+Alt+Up/Down: " STEP "% steps`nCtrl+Alt+B: " NIGHT "% / " DAY "%"
+    A_IconTip := "Monitor Control (Ctrl+Alt+C)`nCtrl+Alt+Up/Down: " STEP "% steps`nCtrl+Alt+B: " NIGHT "% / " DAY "%`nCtrl+Alt+P: screen on/off"
 }
 
 ; ---------- Brightness hotkeys ----------
@@ -388,6 +401,57 @@ SetBrightness(v) {
     gLevel := v, gLastTick := A_TickCount
     if gWin
         ShowValue(0x10, v), gTouched[0x10] := true
+}
+
+; ---------- Screen off: hotkey and button ----------
+; Windows switches the screen off (the PC keeps running); any key or mouse movement wakes it.
+; The monitor's own power control (VCP 0xD6) was tried first: "off" (4) wakes itself after a few
+; seconds, and after "off by button" (5) only the monitor's button brings it back.
+
+; Pressing Ctrl+Alt+P on a dark screen: Ctrl already wakes it, then P arrives. A press (or a click on
+; the button) while the screen is off, or just after it woke, therefore means "on", not "off again".
+IsWakePress(screenOn, msSinceWake) => !screenOn || msSinceWake < 3000
+
+ToggleScreen(hotkeyKey) {
+    wake := IsWakePress(gScreenOn, A_TickCount - gWokeAt)
+    for k in [hotkeyKey, "Ctrl", "Alt"]    ; letting go of a key would wake the screen again
+        KeyWait k
+    if !wake
+        ScreenOff(300)
+}
+
+ScreenButton() {
+    if IsWakePress(gScreenOn, A_TickCount - gWokeAt)
+        return
+    ShowPopup("Let go of the mouse…", 0)
+    SetTimer(() => ScreenOff(1000), -1)    ; longer than the hotkey: your hand is still on the mouse
+}
+
+; Switches the screen off after quietMs without input (or 10 times that at most), because a nudge
+; of the mouse right after would wake it again.
+ScreenOff(quietMs) {
+    loop quietMs // 5
+        Sleep 50
+    until A_TimeIdle >= quietMs
+    DllCall("PostMessage", "Ptr", A_ScriptHwnd, "UInt", 0x112, "Ptr", 0xF170, "Ptr", 2)   ; WM_SYSCOMMAND, SC_MONITORPOWER, off
+}
+
+; Asks Windows to tell us when the screen goes off or comes back (GUID_CONSOLE_DISPLAY_STATE).
+WatchScreen() {
+    guid := Buffer(16)
+    DllCall("ole32\CLSIDFromString", "WStr", "{6FE69556-704A-47A0-8F24-C28D936FDA47}", "Ptr", guid)
+    OnMessage(0x218, PowerBroadcast)       ; WM_POWERBROADCAST
+    DllCall("RegisterPowerSettingNotification", "Ptr", A_ScriptHwnd, "Ptr", guid, "UInt", 0, "Ptr")
+}
+
+PowerBroadcast(wParam, lParam, msg, hwnd) {
+    global gScreenOn, gWokeAt
+    if (wParam != 0x8013 || NumGet(lParam, 0, "UInt") != 0x6FE69556)   ; PBT_POWERSETTINGCHANGE for the screen
+        return
+    isOn := NumGet(lParam, 20, "UInt") != 0    ; 0 off, 1 on, 2 dimmed
+    if (isOn && !gScreenOn)
+        gWokeAt := A_TickCount
+    gScreenOn := isOn
 }
 
 ; ---------- Window ----------
@@ -778,6 +842,7 @@ DoAction(id) {
         case "segWhite":    ShowTestScreen("FFFFFF")
         case "segBlack":    ShowTestScreen("000000")
         case "segOff":      HideTestScreen()
+        case "btnScreenOff": ScreenButton()
         case "btnUndo":     ApplyValues(gOpenVals)
         case "btnFactory":
             if gProfile.FactoryGains.Count
